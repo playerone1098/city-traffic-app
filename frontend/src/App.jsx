@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import CityMap from './components/CityMap.jsx';
+import { STATUS_META } from './utils/trafficUtils.js';
 
 const ANON_STORAGE_KEY = 'metropulse_local_anon_id';
 
@@ -15,12 +16,6 @@ function getOrCreateLocalAnonId() {
     return `ephemeral_${Math.random().toString(36).slice(2, 10)}`;
   }
 }
-
-const STATUS_META = {
-  red: { label: 'Traffic (Red)', short: 'Traffic', desc: 'Congested / Slow (< 18 km/h)' },
-  yellow: { label: 'Moving (Yellow)', short: 'Moving', desc: 'Moderate flow (18–38 km/h)' },
-  green: { label: 'Clear (Green)', short: 'Clear', desc: 'Free flow (> 38 km/h)' },
-};
 
 export default function App() {
   const [health, setHealth] = useState(null);

@@ -128,7 +128,7 @@ export default function CityMap({
                   {road.code}
                 </text>
                 <text y="9" textAnchor="middle" className="road-pill-speed" fill={color}>
-                  {Math.round(road.current_avg_speed_kmh)} km/h • {STATUS_LABELS[road.traffic_status]}
+                  {Math.round(road.current_avg_speed_kmh)} km/h • {statusLabel}
                 </text>
               </g>
             </g>
