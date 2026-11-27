@@ -1,0 +1,18 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: metropulse-mock-postgres
+    environment:
+      POSTGRES_USER: mock_traffic_user
+      POSTGRES_PASSWORD: mock_traffic_pass_local_only
+      POSTGRES_DB: mock_city_traffic
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./database/seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mock_traffic_user -d mock_city_traffic"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
