@@ -1,0 +1,17 @@
+{
+  "name": "metropulse-simulation-service",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone Maps & Traffic Simulation Engine Microservice for MetroPulse",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.1"
+  }
+}

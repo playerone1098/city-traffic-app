@@ -4,28 +4,28 @@ import { classifyTraffic } from './trafficClassifier.js';
 const { Pool } = pg;
 
 const MOCK_ZONES = [
-  { id: 1, slug: 'downtown', name: 'Downtown Core', center_x: 480, center_y: 300 },
-  { id: 2, slug: 'harbor', name: 'Harbor District', center_x: 760, center_y: 470 },
-  { id: 3, slug: 'northgate', name: 'Northgate Tech', center_x: 480, center_y: 110 },
-  { id: 4, slug: 'westside', name: 'Westside Loop', center_x: 190, center_y: 300 },
-  { id: 5, slug: 'eastview', name: 'Eastview Park', center_x: 760, center_y: 150 },
+  { id: 1, slug: 'zone_alpha', name: 'Zone Alpha (Mock)', center_x: 480, center_y: 300 },
+  { id: 2, slug: 'zone_beta', name: 'Zone Beta (Mock)', center_x: 760, center_y: 470 },
+  { id: 3, slug: 'zone_gamma', name: 'Zone Gamma (Mock)', center_x: 480, center_y: 110 },
+  { id: 4, slug: 'zone_delta', name: 'Zone Delta (Mock)', center_x: 190, center_y: 300 },
+  { id: 5, slug: 'zone_epsilon', name: 'Zone Epsilon (Mock)', center_x: 760, center_y: 150 },
 ];
 
 const MOCK_ROADS = [
-  { id: 1, code: 'MV-01', name: 'Central Grand Ave', zone_id: 1, zone_slug: 'downtown', zone_name: 'Downtown Core', x1: 280, y1: 300, x2: 680, y2: 300, speed_limit_kmh: 50, lanes: 4, current_avg_speed_kmh: 10.5, traffic_status: 'red', report_count: 4 },
-  { id: 2, code: 'MV-02', name: 'Civic Plaza Blvd', zone_id: 1, zone_slug: 'downtown', zone_name: 'Downtown Core', x1: 480, y1: 150, x2: 480, y2: 460, speed_limit_kmh: 50, lanes: 4, current_avg_speed_kmh: 14.0, traffic_status: 'red', report_count: 3 },
-  { id: 3, code: 'MV-03', name: 'Northgate Expressway', zone_id: 3, zone_slug: 'northgate', zone_name: 'Northgate Tech', x1: 240, y1: 150, x2: 720, y2: 150, speed_limit_kmh: 70, lanes: 4, current_avg_speed_kmh: 56.0, traffic_status: 'green', report_count: 2 },
-  { id: 4, code: 'MV-04', name: 'Silicon Creek Way', zone_id: 3, zone_slug: 'northgate', zone_name: 'Northgate Tech', x1: 280, y1: 70, x2: 680, y2: 70, speed_limit_kmh: 60, lanes: 2, current_avg_speed_kmh: 48.0, traffic_status: 'green', report_count: 2 },
-  { id: 5, code: 'MV-05', name: 'Westside Ring Rd', zone_id: 4, zone_slug: 'westside', zone_name: 'Westside Loop', x1: 140, y1: 150, x2: 140, y2: 460, speed_limit_kmh: 60, lanes: 3, current_avg_speed_kmh: 27.5, traffic_status: 'yellow', report_count: 3 },
-  { id: 6, code: 'MV-06', name: 'Oakridge Connector', zone_id: 4, zone_slug: 'westside', zone_name: 'Westside Loop', x1: 140, y1: 300, x2: 280, y2: 300, speed_limit_kmh: 50, lanes: 2, current_avg_speed_kmh: 24.0, traffic_status: 'yellow', report_count: 2 },
-  { id: 7, code: 'MV-07', name: 'Harbor Causeway', zone_id: 2, zone_slug: 'harbor', zone_name: 'Harbor District', x1: 480, y1: 460, x2: 820, y2: 460, speed_limit_kmh: 60, lanes: 4, current_avg_speed_kmh: 13.5, traffic_status: 'red', report_count: 3 },
-  { id: 8, code: 'MV-08', name: 'Dockside Promenade', zone_id: 2, zone_slug: 'harbor', zone_name: 'Harbor District', x1: 720, y1: 300, x2: 820, y2: 460, speed_limit_kmh: 40, lanes: 2, current_avg_speed_kmh: 22.0, traffic_status: 'yellow', report_count: 2 },
-  { id: 9, code: 'MV-09', name: 'Eastview Parkway', zone_id: 5, zone_slug: 'eastview', zone_name: 'Eastview Park', x1: 720, y1: 150, x2: 820, y2: 300, speed_limit_kmh: 60, lanes: 3, current_avg_speed_kmh: 52.0, traffic_status: 'green', report_count: 2 },
-  { id: 10, code: 'MV-10', name: 'Botanic Tunnel Rd', zone_id: 5, zone_slug: 'eastview', zone_name: 'Eastview Park', x1: 680, y1: 300, x2: 820, y2: 300, speed_limit_kmh: 50, lanes: 2, current_avg_speed_kmh: 43.0, traffic_status: 'green', report_count: 1 },
-  { id: 11, code: 'MV-11', name: 'Midtown Cross St', zone_id: 1, zone_slug: 'downtown', zone_name: 'Downtown Core', x1: 280, y1: 150, x2: 280, y2: 460, speed_limit_kmh: 50, lanes: 2, current_avg_speed_kmh: 26.0, traffic_status: 'yellow', report_count: 2 },
-  { id: 12, code: 'MV-12', name: 'Southbay Bypass', zone_id: 2, zone_slug: 'harbor', zone_name: 'Harbor District', x1: 140, y1: 460, x2: 480, y2: 460, speed_limit_kmh: 70, lanes: 4, current_avg_speed_kmh: 61.0, traffic_status: 'green', report_count: 2 },
-  { id: 13, code: 'MV-13', name: 'Beacon Hill Link', zone_id: 3, zone_slug: 'northgate', zone_name: 'Northgate Tech', x1: 280, y1: 70, x2: 280, y2: 150, speed_limit_kmh: 50, lanes: 2, current_avg_speed_kmh: 41.0, traffic_status: 'green', report_count: 1 },
-  { id: 14, code: 'MV-14', name: 'Pier 9 Access Rd', zone_id: 5, zone_slug: 'eastview', zone_name: 'Eastview Park', x1: 680, y1: 150, x2: 680, y2: 300, speed_limit_kmh: 45, lanes: 2, current_avg_speed_kmh: 16.0, traffic_status: 'yellow', report_count: 2 },
+  { id: 1, code: 'SIM-01', name: 'Placeholder Corridor A1', zone_id: 1, zone_slug: 'zone_alpha', zone_name: 'Zone Alpha (Mock)', x1: 280, y1: 300, x2: 680, y2: 300, speed_limit_kmh: 50, lanes: 4, current_avg_speed_kmh: 10.5, traffic_status: 'red', report_count: 4 },
+  { id: 2, code: 'SIM-02', name: 'Placeholder Corridor A2', zone_id: 1, zone_slug: 'zone_alpha', zone_name: 'Zone Alpha (Mock)', x1: 480, y1: 150, x2: 480, y2: 460, speed_limit_kmh: 50, lanes: 4, current_avg_speed_kmh: 14.0, traffic_status: 'red', report_count: 3 },
+  { id: 3, code: 'SIM-03', name: 'Placeholder Artery B1', zone_id: 3, zone_slug: 'zone_gamma', zone_name: 'Zone Gamma (Mock)', x1: 240, y1: 150, x2: 720, y2: 150, speed_limit_kmh: 70, lanes: 4, current_avg_speed_kmh: 56.0, traffic_status: 'green', report_count: 2 },
+  { id: 4, code: 'SIM-04', name: 'Placeholder Artery B2', zone_id: 3, zone_slug: 'zone_gamma', zone_name: 'Zone Gamma (Mock)', x1: 280, y1: 70, x2: 680, y2: 70, speed_limit_kmh: 60, lanes: 2, current_avg_speed_kmh: 48.0, traffic_status: 'green', report_count: 2 },
+  { id: 5, code: 'SIM-05', name: 'Placeholder Loop C1', zone_id: 4, zone_slug: 'zone_delta', zone_name: 'Zone Delta (Mock)', x1: 140, y1: 150, x2: 140, y2: 460, speed_limit_kmh: 60, lanes: 3, current_avg_speed_kmh: 27.5, traffic_status: 'yellow', report_count: 3 },
+  { id: 6, code: 'SIM-06', name: 'Placeholder Link C2', zone_id: 4, zone_slug: 'zone_delta', zone_name: 'Zone Delta (Mock)', x1: 140, y1: 300, x2: 280, y2: 300, speed_limit_kmh: 50, lanes: 2, current_avg_speed_kmh: 24.0, traffic_status: 'yellow', report_count: 2 },
+  { id: 7, code: 'SIM-07', name: 'Placeholder Causeway D1', zone_id: 2, zone_slug: 'zone_beta', zone_name: 'Zone Beta (Mock)', x1: 480, y1: 460, x2: 820, y2: 460, speed_limit_kmh: 60, lanes: 4, current_avg_speed_kmh: 13.5, traffic_status: 'red', report_count: 3 },
+  { id: 8, code: 'SIM-08', name: 'Placeholder Connector D2', zone_id: 2, zone_slug: 'zone_beta', zone_name: 'Zone Beta (Mock)', x1: 720, y1: 300, x2: 820, y2: 460, speed_limit_kmh: 40, lanes: 2, current_avg_speed_kmh: 22.0, traffic_status: 'yellow', report_count: 2 },
+  { id: 9, code: 'SIM-09', name: 'Placeholder Bypass E1', zone_id: 5, zone_slug: 'zone_epsilon', zone_name: 'Zone Epsilon (Mock)', x1: 720, y1: 150, x2: 820, y2: 300, speed_limit_kmh: 60, lanes: 3, current_avg_speed_kmh: 52.0, traffic_status: 'green', report_count: 2 },
+  { id: 10, code: 'SIM-10', name: 'Placeholder Tunnel E2', zone_id: 5, zone_slug: 'zone_epsilon', zone_name: 'Zone Epsilon (Mock)', x1: 680, y1: 300, x2: 820, y2: 300, speed_limit_kmh: 50, lanes: 2, current_avg_speed_kmh: 43.0, traffic_status: 'green', report_count: 1 },
+  { id: 11, code: 'SIM-11', name: 'Placeholder Cross A3', zone_id: 1, zone_slug: 'zone_alpha', zone_name: 'Zone Alpha (Mock)', x1: 280, y1: 150, x2: 280, y2: 460, speed_limit_kmh: 50, lanes: 2, current_avg_speed_kmh: 26.0, traffic_status: 'yellow', report_count: 2 },
+  { id: 12, code: 'SIM-12', name: 'Placeholder Bypass D3', zone_id: 2, zone_slug: 'zone_beta', zone_name: 'Zone Beta (Mock)', x1: 140, y1: 460, x2: 480, y2: 460, speed_limit_kmh: 70, lanes: 4, current_avg_speed_kmh: 61.0, traffic_status: 'green', report_count: 2 },
+  { id: 13, code: 'SIM-13', name: 'Placeholder Link B3', zone_id: 3, zone_slug: 'zone_gamma', zone_name: 'Zone Gamma (Mock)', x1: 280, y1: 70, x2: 280, y2: 150, speed_limit_kmh: 50, lanes: 2, current_avg_speed_kmh: 41.0, traffic_status: 'green', report_count: 1 },
+  { id: 14, code: 'SIM-14', name: 'Placeholder Access E3', zone_id: 5, zone_slug: 'zone_epsilon', zone_name: 'Zone Epsilon (Mock)', x1: 680, y1: 150, x2: 680, y2: 300, speed_limit_kmh: 45, lanes: 2, current_avg_speed_kmh: 16.0, traffic_status: 'yellow', report_count: 2 },
 ];
 
 const nowIso = () => new Date().toISOString();

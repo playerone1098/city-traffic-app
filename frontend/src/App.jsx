@@ -3,6 +3,8 @@ import CityMap from './components/CityMap.jsx';
 import { STATUS_META } from './utils/trafficUtils.js';
 
 const ANON_STORAGE_KEY = 'metropulse_local_anon_id';
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+const apiUrl = (path) => `${API_BASE}${path}`;
 
 function getOrCreateLocalAnonId() {
   try {
@@ -30,6 +32,15 @@ export default function App() {
     totalReports: 0,
   });
 
+  // Simulation microservice state
+  const [simState, setSimState] = useState(null);
+  const [scenarios, setScenarios] = useState([
+    { id: 'normal', name: 'Normal City Flow' },
+    { id: 'rush_hour', name: 'Morning Rush Hour' },
+    { id: 'incident', name: 'Major Corridor Incident' },
+    { id: 'free_flow', name: 'Off-Peak Free Flow' },
+  ]);
+
   const [zoneFilter, setZoneFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [selectedRoadId, setSelectedRoadId] = useState(1);
@@ -42,7 +53,6 @@ export default function App() {
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState('');
 
-  const [autoSim, setAutoSim] = useState(false);
   const [anonClientId] = useState(() => getOrCreateLocalAnonId());
 
   const fetchTrafficData = useCallback(async () => {
@@ -50,21 +60,37 @@ export default function App() {
     if (zoneFilter !== 'all') params.set('zone', zoneFilter);
     if (statusFilter !== 'all') params.set('status', statusFilter);
 
-    const [healthRes, zonesRes, roadsRes] = await Promise.all([
-      fetch('/api/health').then((r) => r.json()),
-      fetch('/api/zones').then((r) => r.json()),
-      fetch(`/api/roads?${params.toString()}`).then((r) => r.json()),
+    const [healthRes, zonesRes, roadsRes, simRes] = await Promise.all([
+      fetch(apiUrl('/api/health')).then((r) => r.json()),
+      fetch(apiUrl('/api/zones')).then((r) => r.json()),
+      fetch(apiUrl(`/api/roads?${params.toString()}`)).then((r) => r.json()),
+      fetch(apiUrl('/api/simulation/state'))
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
     ]);
 
     setHealth(healthRes);
     setZones(zonesRes.zones || []);
     setRoads(roadsRes.roads || []);
     if (roadsRes.summary) setSummary(roadsRes.summary);
+    if (simRes) setSimState(simRes);
   }, [zoneFilter, statusFilter]);
+
+  const fetchSimulationMap = useCallback(async () => {
+    try {
+      const res = await fetch(apiUrl('/api/simulation/map'));
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.scenarios)) setScenarios(data.scenarios);
+      }
+    } catch {
+      // Simulation microservice offline
+    }
+  }, []);
 
   const fetchRoadReports = useCallback(async (roadId) => {
     if (!roadId) return;
-    const res = await fetch(`/api/roads/${roadId}/reports`);
+    const res = await fetch(apiUrl(`/api/roads/${roadId}/reports`));
     if (res.ok) {
       const data = await res.json();
       setSelectedReports(data.reports || []);
@@ -73,28 +99,28 @@ export default function App() {
 
   useEffect(() => {
     fetchTrafficData().catch((err) => console.error('Failed to load traffic data:', err));
-  }, [fetchTrafficData]);
+    fetchSimulationMap();
+  }, [fetchTrafficData, fetchSimulationMap]);
 
   useEffect(() => {
     fetchRoadReports(selectedRoadId).catch(() => {});
   }, [selectedRoadId, fetchRoadReports]);
 
+  // Poll live simulation & road state periodically
   useEffect(() => {
-    if (!autoSim) return undefined;
-    const timer = setInterval(async () => {
-      await fetch('/api/simulate', { method: 'POST' });
-      await fetchTrafficData();
-      await fetchRoadReports(selectedRoadId);
-    }, 4000);
+    const intervalMs = simState?.running ? 1100 : 4000;
+    const timer = setInterval(() => {
+      fetchTrafficData().catch(() => {});
+    }, intervalMs);
     return () => clearInterval(timer);
-  }, [autoSim, fetchTrafficData, fetchRoadReports, selectedRoadId]);
+  }, [simState?.running, fetchTrafficData]);
 
   const handleSubmitReport = async (e) => {
     e.preventDefault();
     setSubmitting(true);
     setFeedback('');
     try {
-      const res = await fetch('/api/reports', {
+      const res = await fetch(apiUrl('/api/reports'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -116,19 +142,68 @@ export default function App() {
         await fetchRoadReports(selectedRoadId);
       }
     } catch {
-      setFeedback('Local API unreachable.');
+      setFeedback('Backend API unreachable.');
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleSimulateTick = async () => {
-    await fetch('/api/simulate', { method: 'POST' });
+  const handleToggleSim = async () => {
+    const endpoint = simState?.running ? '/api/simulation/pause' : '/api/simulation/start';
+    await fetch(apiUrl(endpoint), { method: 'POST' });
+    await fetchTrafficData();
+  };
+
+  const handleStepTick = async () => {
+    await fetch(apiUrl('/api/simulation/step'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ticks: 1 }),
+    });
     await fetchTrafficData();
     await fetchRoadReports(selectedRoadId);
   };
 
+  const handleScenarioChange = async (scenario) => {
+    await fetch(apiUrl('/api/simulation/reset'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scenario }),
+    });
+    await fetchTrafficData();
+  };
+
+  const handleConfigChange = async (patch) => {
+    await fetch(apiUrl('/api/simulation/config'), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+    await fetchTrafficData();
+  };
+
+  const handleToggleIncident = async (road) => {
+    if (!road) return;
+    const nextActive = !road.incident?.active;
+    await fetch(apiUrl(`/api/roads/${road.id}/incident`), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(
+        nextActive
+          ? {
+              active: true,
+              type: 'accident',
+              severity: 0.75,
+              description: `Simulated lane blockage on ${road.code}`,
+            }
+          : { active: false }
+      ),
+    });
+    await fetchTrafficData();
+  };
+
   const selectedRoad = roads.find((r) => r.id === selectedRoadId) || roads[0] || null;
+  const simConnected = Boolean(health?.simulationService?.connected && simState);
 
   return (
     <div className="app-shell">
@@ -138,7 +213,7 @@ export default function App() {
           <div>
             <h1>MetroPulse</h1>
             <p className="subtitle">
-              Local Offline City Traffic • Anonymous Crowd Telemetry (100% Mock Data)
+              100% Mock &amp; Placeholder Data • Local-Only Decoupled Map &amp; Traffic Simulation
             </p>
           </div>
         </div>
@@ -147,19 +222,81 @@ export default function App() {
           <span className={`badge ${health?.dbMode === 'postgresql' ? 'badge-pg' : 'badge-mem'}`}>
             DB: {health?.dbMode || 'connecting...'}
           </span>
+          <span className={`badge ${simConnected ? 'badge-pg' : 'badge-mem'}`}>
+            {simConnected
+              ? `Sim Engine: ${simState.running ? 'Running' : 'Paused'} (#${simState.tickCount})`
+              : 'Sim Engine: Offline'}
+          </span>
           <span className="badge badge-offline">Offline Ready</span>
-          <button type="button" className="btn btn-secondary" onClick={handleSimulateTick}>
-            Simulate Pings
+        </div>
+      </header>
+
+      <section className="sim-toolbar card">
+        <div className="sim-controls-group">
+          <button
+            type="button"
+            className={`btn ${simState?.running ? 'btn-active' : 'btn-primary'}`}
+            onClick={handleToggleSim}
+            disabled={!simConnected}
+          >
+            {simState?.running ? 'Pause Simulation' : 'Start Simulation'}
           </button>
           <button
             type="button"
-            className={`btn ${autoSim ? 'btn-active' : 'btn-secondary'}`}
-            onClick={() => setAutoSim((v) => !v)}
+            className="btn btn-secondary"
+            onClick={handleStepTick}
+            disabled={!simConnected}
           >
-            {autoSim ? 'Auto-Sim: ON' : 'Auto-Sim: OFF'}
+            Step +1 Tick
           </button>
         </div>
-      </header>
+
+        <div className="sim-controls-group">
+          <label className="inline-control">
+            <span>Scenario</span>
+            <select
+              value={simState?.config?.scenario || 'normal'}
+              onChange={(e) => handleScenarioChange(e.target.value)}
+              disabled={!simConnected}
+            >
+              {scenarios.map((sc) => (
+                <option key={sc.id} value={sc.id}>
+                  {sc.name}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="inline-control">
+            <span>Speed</span>
+            <select
+              value={simState?.config?.timeScale || 1}
+              onChange={(e) => handleConfigChange({ timeScale: Number(e.target.value) })}
+              disabled={!simConnected}
+            >
+              <option value={1}>1x</option>
+              <option value={2}>2x</option>
+              <option value={4}>4x</option>
+            </select>
+          </label>
+
+          <label className="inline-control">
+            <span>Demand</span>
+            <select
+              value={simState?.config?.demandMultiplier || 1}
+              onChange={(e) =>
+                handleConfigChange({ demandMultiplier: Number(e.target.value) })
+              }
+              disabled={!simConnected}
+            >
+              <option value={0.45}>Light (0.45x)</option>
+              <option value={1}>Normal (1.0x)</option>
+              <option value={1.45}>Busy (1.45x)</option>
+              <option value={1.85}>Rush Hour (1.85x)</option>
+            </select>
+          </label>
+        </div>
+      </section>
 
       <section className="kpi-grid">
         <div className="kpi-card kpi-red">
@@ -178,9 +315,16 @@ export default function App() {
           <span className="kpi-sub">Free-flowing roads</span>
         </div>
         <div className="kpi-card">
+          <span className="kpi-label">Active Vehicles</span>
+          <strong className="kpi-value">{simState?.summary?.activeVehicles ?? 0}</strong>
+          <span className="kpi-sub">
+            {simState?.summary?.activeIncidents ?? 0} active incidents
+          </span>
+        </div>
+        <div className="kpi-card">
           <span className="kpi-label">Avg City Speed</span>
           <strong className="kpi-value">{summary.avgCitySpeedKmh} km/h</strong>
-          <span className="kpi-sub">{summary.totalReports} anonymous pings</span>
+          <span className="kpi-sub">{summary.totalReports} recorded pings</span>
         </div>
       </section>
 
@@ -189,7 +333,9 @@ export default function App() {
           <div className="panel-header">
             <div>
               <h2>Metroville Live Road Network</h2>
-              <p className="muted">Click any road segment to inspect or report traffic</p>
+              <p className="muted">
+                Live vehicles, signalized intersections, and real-time congestion
+              </p>
             </div>
             <div className="filters">
               <select
@@ -221,6 +367,8 @@ export default function App() {
           <CityMap
             roads={roads}
             zones={zones}
+            intersections={simState?.intersections || []}
+            vehicles={simState?.vehicles || []}
             selectedRoadId={selectedRoadId}
             onSelectRoad={setSelectedRoadId}
           />
@@ -235,10 +383,68 @@ export default function App() {
             <span className="legend-item">
               <i className="dot dot-green" /> Green: Clear / Free Flow
             </span>
+            <span className="legend-item">
+              <i className="dot dot-vehicle" /> White/Cyan/Amber: Simulated Vehicles
+            </span>
           </div>
         </section>
 
         <aside className="sidebar">
+          <div className="card">
+            <h2>
+              {selectedRoad ? `${selectedRoad.code}: ${selectedRoad.name}` : 'Road Details'}
+            </h2>
+            {selectedRoad && (
+              <>
+                <div className="road-meta">
+                  <span>Zone: {selectedRoad.zone_name}</span>
+                  <span>Limit: {selectedRoad.speed_limit_kmh} km/h</span>
+                  <span>Avg: {selectedRoad.current_avg_speed_kmh} km/h</span>
+                  <span>Vehicles: {selectedRoad.vehicle_count ?? 0}</span>
+                  <span className={`pill pill-${selectedRoad.traffic_status}`}>
+                    {STATUS_META[selectedRoad.traffic_status]?.short}
+                  </span>
+                </div>
+                <div className="incident-box">
+                  {selectedRoad.incident?.active ? (
+                    <p className="incident-alert">
+                      ⚠ {selectedRoad.incident.description}
+                    </p>
+                  ) : (
+                    <p className="muted">No active incidents on this corridor.</p>
+                  )}
+                  <button
+                    type="button"
+                    className={`btn ${selectedRoad.incident?.active ? 'btn-secondary' : 'btn-danger'}`}
+                    onClick={() => handleToggleIncident(selectedRoad)}
+                    disabled={!simConnected}
+                  >
+                    {selectedRoad.incident?.active ? 'Clear Incident' : 'Simulate Incident'}
+                  </button>
+                </div>
+              </>
+            )}
+
+            <h3>Recent Anonymous Pings</h3>
+            <ul className="feed-list">
+              {selectedReports.length === 0 ? (
+                <li className="muted">No anonymous pings recorded for this road yet.</li>
+              ) : (
+                selectedReports.map((rep) => (
+                  <li key={rep.id} className="feed-item">
+                    <div className="feed-top">
+                      <code>{rep.anonymous_token_hash}</code>
+                      <span className={`pill pill-${rep.reported_status}`}>
+                        {rep.reported_speed_kmh} km/h
+                      </span>
+                    </div>
+                    {rep.note && <p className="feed-note">{rep.note}</p>}
+                  </li>
+                ))
+              )}
+            </ul>
+          </div>
+
           <div className="card">
             <h2>Submit Anonymous Report</h2>
             <p className="muted">
@@ -304,41 +510,6 @@ export default function App() {
 
               {feedback && <p className="feedback">{feedback}</p>}
             </form>
-          </div>
-
-          <div className="card">
-            <h2>
-              {selectedRoad ? `${selectedRoad.code}: ${selectedRoad.name}` : 'Road Details'}
-            </h2>
-            {selectedRoad && (
-              <div className="road-meta">
-                <span>Zone: {selectedRoad.zone_name}</span>
-                <span>Limit: {selectedRoad.speed_limit_kmh} km/h</span>
-                <span>Avg: {selectedRoad.current_avg_speed_kmh} km/h</span>
-                <span className={`pill pill-${selectedRoad.traffic_status}`}>
-                  {STATUS_META[selectedRoad.traffic_status]?.short}
-                </span>
-              </div>
-            )}
-
-            <h3>Recent Anonymous Pings</h3>
-            <ul className="feed-list">
-              {selectedReports.length === 0 ? (
-                <li className="muted">No anonymous pings recorded for this road yet.</li>
-              ) : (
-                selectedReports.map((rep) => (
-                  <li key={rep.id} className="feed-item">
-                    <div className="feed-top">
-                      <code>{rep.anonymous_token_hash}</code>
-                      <span className={`pill pill-${rep.reported_status}`}>
-                        {rep.reported_speed_kmh} km/h
-                      </span>
-                    </div>
-                    {rep.note && <p className="feed-note">{rep.note}</p>}
-                  </li>
-                ))
-              )}
-            </ul>
           </div>
         </aside>
       </main>
